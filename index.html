@@ -360,13 +360,23 @@ function answer(idx){
 
 /* ---------- 朗读 ---------- */
 let tts = undefined;
+const hasWebSpeech = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+function speakWeb(clean){
+  try {
+    const u = new SpeechSynthesisUtterance(clean); u.lang = 'es-ES';
+    const v = speechSynthesis.getVoices().find(x => /^es[-_]/i.test(x.lang));
+    if (v) u.voice = v;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  } catch(e){}
+}
 async function speakEs(text){
-  if (tts === undefined){ try { tts = await claude.use('tts'); } catch(e){ tts = null; } }
-  if (!tts) return;
   const clean = text.replace(/\[[^\]]*\]/g,'').replace(/\([^)]*\)/g,'').replace(/\.\.\./g,' ').split('/')[0].replace(/[¿?¡!]/g,'').trim();
-  try { await tts.speak(clean, { language:'es' }); } catch(e){}
+  if (tts === undefined){ try { tts = await claude.use('tts'); } catch(e){ tts = null; } }
+  if (tts){ try { await tts.speak(clean, { language:'es' }); return; } catch(e){} }
+  if (hasWebSpeech) speakWeb(clean);
 }
 function speakBtn(text){
+  if (!hasWebSpeech && typeof window.claude === 'undefined') return document.createDocumentFragment();
   const b = el('button', 'speak', '🔊'); b.type = 'button'; b.title = '朗读西班牙语'; b.setAttribute('aria-label', '朗读');
   b.addEventListener('click', ev => { ev.stopPropagation(); speakEs(text); });
   return b;

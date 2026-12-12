@@ -91,8 +91,26 @@ details.settings[open] summary::after{ content:"  ▴"; }
 .fb.ok{ background:var(--ok-bg); color:var(--ok); }
 .fb.bad{ background:var(--bad-bg); color:var(--bad); }
 .fb .pair{ color:var(--ink); margin-top:4px; }
-.next{ margin-top:12px; display:flex; justify-content:flex-end; align-items:center; gap:10px; }
+.next{ margin-top:12px; display:flex; justify-content:flex-end; align-items:center; gap:10px; flex-wrap:wrap; }
+.next .btn{ white-space:nowrap; }
 .hint{ font-size:12px; color:var(--muted); }
+.opt .otxt{ display:flex; flex-direction:column; gap:2px; }
+.opt .sub{ font-size:13px; font-weight:400; color:var(--muted); }
+.opt.ok .sub{ color:var(--ok); } .opt.bad .sub{ color:var(--bad); }
+.fixrow{ margin-top:14px; font-size:13px; color:var(--muted); }
+.fixrow .row{ margin-top:6px; }
+.editor{ margin-top:10px; padding:12px; border:1px dashed var(--accent); border-radius:12px; display:grid; gap:8px; }
+.editor label{ font-size:12px; color:var(--muted); font-weight:600; }
+.editor input{ font:inherit; font-size:16px; padding:9px 12px; border:2px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); width:100%; }
+.editor input:focus{ outline:none; border-color:var(--accent); }
+.corr-item{ padding:8px 0; border-bottom:1px solid var(--line); font-size:14px; }
+.corr-item s{ color:var(--muted); }
+textarea.export{ width:100%; min-height:90px; font:13px/1.5 ui-monospace,monospace; padding:8px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); }
+.typed-box{ display:flex; gap:8px; flex-wrap:wrap; margin-top:4px; }
+.typed-box input{ flex:1 1 220px; min-width:0; font:inherit; font-size:18px; padding:11px 14px; border:2px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); }
+.typed-box input:focus{ outline:none; border-color:var(--accent); }
+.typed-note{ font-size:13px; color:var(--accent); margin:0 0 8px; font-weight:600; }
+.fb .mine{ margin-top:4px; color:var(--ink); }
 .empty{ text-align:center; padding:26px 8px; }
 .empty h2{ margin:0 0 6px; font-size:22px; }
 .empty p{ color:var(--muted); margin:6px 0 16px; }
@@ -159,6 +177,19 @@ td.num,th.num{ text-align:right; white-space:nowrap; }
 
   <section id="view-progress" class="hidden">
     <div class="card" id="progBox"></div>
+    <div class="card" id="backupCard">
+      <p class="label">备份与恢复</p>
+      <p class="hint" style="margin:0 0 10px">换设备、换网址、清理浏览器数据前，先导出一份；到新的地方导入，就能接着练。导入时会和现有记录合并，不会覆盖掉答得更多的记录。</p>
+      <div class="row">
+        <button class="btn" id="expFile" type="button">下载进度文件</button>
+        <button class="btn ghost" id="expCopy" type="button">复制进度文本</button>
+        <label class="btn ghost" for="impFile" style="cursor:pointer">导入文件</label>
+        <input type="file" id="impFile" accept=".json,application/json,text/plain" class="hidden">
+      </div>
+      <textarea class="export" id="backupText" placeholder="也可以把进度文本粘贴到这里，再点“导入文本”" style="margin-top:10px"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn ghost" id="impText" type="button">导入文本</button></div>
+      <p class="hint" id="backupMsg" style="margin-top:8px"></p>
+    </div>
     <div class="card">
       <p class="label">重新开始</p>
       <div class="row">
@@ -190,6 +221,17 @@ const strip = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'
 const hanOf = s => new Set([...s].filter(c => /[\u4e00-\u9fff]/.test(c)));
 const segsOf = s => new Set(s.replace(/（[^）]*）/g,'').replace(/\([^)]*\)/g,'').split(/[；;／/、，,\s]+/).map(x => x.trim()).filter(Boolean));
 const ITEMS = RAW.map(a => ({ id:a[0], pos:a[1], sub:a[2], es:a[3], zh:a[4], units:a[5], norm:strip(a[3]), han:hanOf(a[4]), segs:segsOf(a[4]) }));
+for (const it of ITEMS) it.orig = { es:it.es, zh:it.zh };
+let corr = {};
+function applyItem(it, es, zh){ it.es = es; it.zh = zh; it.norm = strip(es); it.han = hanOf(zh); it.segs = segsOf(zh); }
+function setCorr(next){
+  for (const it of ITEMS) if (it.es !== it.orig.es || it.zh !== it.orig.zh) applyItem(it, it.orig.es, it.orig.zh);
+  corr = {};
+  for (const [id, c] of Object.entries(next || {})){
+    const it = BYID.get(id);
+    if (it && c && typeof c.es === 'string' && typeof c.zh === 'string' && c.es.trim() && c.zh.trim()){ corr[id] = { es:c.es.trim(), zh:c.zh.trim() }; applyItem(it, corr[id].es, corr[id].zh); }
+  }
+}
 const BYID = new Map(ITEMS.map(i => [i.id, i]));
 const UNITS = [...new Set(ITEMS.flatMap(i => i.units))].sort((a,b) => a-b);
 const A1_UNITS = UNITS.filter(u => u < 100), A2_UNITS = UNITS.filter(u => u >= 100);
@@ -197,7 +239,7 @@ const unitLabel = u => u >= 100 ? 'A2·U' + (u - 100) : 'U' + u;
 
 /* ---------- 状态 ---------- */
 let prog = {};   // id -> {s: 连对, w: 错, r: 对, m: 已掌握 0/1}
-let settings = { pos:BASE_POS.slice(), units:A1_UNITS.slice(), dir:'es2zh', onlyWrong:false, target:3 };
+let settings = { pos:BASE_POS.slice(), units:A1_UNITS.slice(), dir:'es2zh', onlyWrong:false, target:3, typeFinal:true };
 let stampT = 0;
 let session = { right:0, wrong:0 };
 let cur = null;      // 当前题 {item, dir, options, answered, chosen}
@@ -210,7 +252,7 @@ const rec = id => prog[id] || (prog[id] = { s:0, w:0, r:0, m:0 });
 
 /* ---------- 保存与读取 ---------- */
 let dbRef = null, canDb = false, saveTimer = null, saving = false, dirty = false;
-function snapshotDoc(){ return { v:1, t:stampT, settings, prog }; }
+function snapshotDoc(){ return { v:1, t:stampT, settings, prog, corr }; }
 function setStatus(kind){
   const t = { loading:'加载中…', local:'仅保存在本机浏览器', synced:'已保存到你的账号', saving:'保存中…', warn:'云端不可用，已保存在本机' }[kind];
   $('status').textContent = t;
@@ -228,8 +270,10 @@ function applyDoc(d){
     if (['es2zh','zh2es','mix'].includes(s.dir)) settings.dir = s.dir;
     settings.onlyWrong = !!s.onlyWrong;
     if ([1,2,3].includes(s.target)) settings.target = s.target;
+    if (typeof s.typeFinal === 'boolean') settings.typeFinal = s.typeFinal;
   }
   stampT = d.t || 0;
+  setCorr(d.corr);
   prog = {};
   for (const [id, v] of Object.entries(d.prog || {})) if (BYID.has(id)) prog[id] = { s:v.s|0, w:v.w|0, r:v.r|0, m:v.m?1:0 };
 }
@@ -254,6 +298,7 @@ async function flush(){
   saving = false;
   if (dirty && canDb) { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 300); }
 }
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch(e) {}
 async function initStore(){
   const local = loadLocal();
   if (local) applyDoc(local);
@@ -268,9 +313,10 @@ async function initStore(){
     const snap = await Promise.race([dbRef.get(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 10000))]);
     if (snap.exists){
       const remote = snap.data();
-      const mine = { prog: JSON.parse(JSON.stringify(prog)), t: stampT, settings: JSON.parse(JSON.stringify(settings)) };
+      const mine = { prog: JSON.parse(JSON.stringify(prog)), t: stampT, settings: JSON.parse(JSON.stringify(settings)), corr: JSON.parse(JSON.stringify(corr)) };
       const merged = mergeProg(remote.prog || {}, mine.prog);
       applyDoc(remote.t >= mine.t ? remote : { ...remote, settings: mine.settings, t: mine.t });
+      setCorr({ ...(remote.corr || {}), ...mine.corr });
       prog = {};
       for (const [id, v] of Object.entries(merged)) if (BYID.has(id)) prog[id] = { s:v.s|0, w:v.w|0, r:v.r|0, m:v.m?1:0 };
     }
@@ -339,10 +385,163 @@ function newQuestion(){
   let it;
   do { it = pool[Math.floor(Math.random() * pool.length)]; } while (pool.length > 1 && it.id === lastId);
   const dir = settings.dir === 'mix' ? (Math.random() < 0.5 ? 'es2zh' : 'zh2es') : settings.dir;
+  if (isTypedFinal(it)){ cur = { item:it, dir, typed:true, answered:false, correct:null, input:'' }; lastId = it.id; return; }
   const ds = pickDistractors(it, dir);
   const options = shuffle([{ item:it, correct:true }, ...ds.map(x => ({ item:x, correct:false }))]);
   cur = { item:it, dir, options, answered:false, chosen:-1, claim:false };
   lastId = it.id;
+}
+
+/* ---------- 手动输入题（掌握标准为 3 次时的最后一次） ---------- */
+function isTypedFinal(it){
+  const p = prog[it.id];
+  return settings.target === 3 && settings.typeFinal && !!p && p.s >= 2;
+}
+const accentless = x => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+const esKey = x => accentless(x).replace(/[¿?¡!.,;:()"]/g,'').replace(/\s+/g,' ').trim().replace(/^(el\/la|el|la|los|las|un|una)\s+/,'');
+function esTargets(es){
+  const base = es.replace(/\[[^\]]*\]/g,'').replace(/\([^)]*\)/g,'').trim();
+  const out = new Set(); const k = esKey(base);
+  if (k) out.add(k);
+  const noFem = k.replace(/\/[a-z]+$/,''); if (noFem) out.add(noFem);
+  k.split('/').forEach(x => { x = x.trim(); if (x) out.add(x); });
+  const m = k.match(/^(.*?)(o)\/a$/); if (m){ out.add(m[1] + 'o'); out.add(m[1] + 'a'); }
+  return [...out];
+}
+function gradeEs(inp, it){
+  const k = esKey(inp); if (!k) return { ok:false };
+  const ts = esTargets(it.es);
+  if (ts.includes(k)) return { ok:true };
+  for (const t of ts) if (t.length >= 7 && lev(k, t) <= 1) return { ok:true, note:'拼写有一点小差别，注意核对' };
+  return { ok:false };
+}
+const ZH_SPLIT = /[；;／/、，,\s]+/;
+const zhSegs = z => z.replace(/（[^）]*）/g,'').replace(/\([^)]*\)/g,'').split(ZH_SPLIT).map(x => x.trim()).filter(Boolean);
+const zhClean = x => x.replace(/[。．.！!？?\s]/g,'');
+function gradeZh(inp, it){
+  const toks = inp.replace(/（[^）]*）/g,'').replace(/\([^)]*\)/g,'').split(ZH_SPLIT).map(zhClean).filter(Boolean);
+  if (!toks.length) return { ok:false };
+  const segs = zhSegs(it.zh);
+  for (const t of toks) for (const sg of segs){
+    if (t === sg) return { ok:true };
+    if ((t.length >= 2 && sg.includes(t)) || (sg.length >= 2 && t.includes(sg))) return { ok:true, note:'意思相近，算对' };
+    const a = new Set([...t]), b = new Set([...sg]);
+    let k = 0; for (const c of a) if (b.has(c)) k++;
+    if (k >= 2 && k / Math.max(a.size, b.size) >= 0.6) return { ok:true, note:'意思相近，算对' };
+  }
+  return { ok:false };
+}
+function submitTyped(text, giveUp){
+  if (!cur || !cur.typed || cur.answered) return;
+  const it = cur.item;
+  const res = giveUp ? { ok:false } : (cur.dir === 'es2zh' ? gradeZh(text, it) : gradeEs(text, it));
+  const p = rec(it.id);
+  cur.prev = { s:p.s, w:p.w, r:p.r, m:p.m };
+  cur.answered = true; cur.input = text; cur.gaveUp = !!giveUp; cur.note = res.note || ''; cur.justMastered = false;
+  if (res.ok){ cur.correct = true; p.r++; p.s++; session.right++; if (p.s >= settings.target){ p.m = 1; cur.justMastered = true; } }
+  else { cur.correct = false; p.w++; p.s = 0; session.wrong++; }
+  touch(); renderStats(); renderQuestion();
+}
+function overrideCorrect(){
+  if (!cur || !cur.answered || !cur.prev) return;
+  const wasOk = cur.typed ? cur.correct : cur.options[cur.chosen].correct;
+  if (wasOk || cur.overridden) return;
+  const p = rec(cur.item.id), v = cur.prev;
+  p.s = v.s + 1; p.w = v.w; p.r = v.r + 1; p.m = 0;
+  session.wrong = Math.max(0, session.wrong - 1); session.right++;
+  cur.correct = true; cur.overridden = true; cur.justMastered = false;
+  if (cur.claim || p.s >= settings.target){ p.m = 1; cur.justMastered = true; }
+  touch(); renderStats(); renderQuestion();
+}
+/* ---------- 纠正词条 ---------- */
+function correctionPanel(items){
+  const wrap = el('div', 'fixrow');
+  wrap.appendChild(el('div', null, '发现词条的西班牙语或中文有误？点下面的词来纠正（只改你自己的题库）：'));
+  const row = el('div', 'row');
+  const seen = new Set();
+  for (const it of items){
+    if (seen.has(it.id)) continue; seen.add(it.id);
+    const b = el('button', 'chip small', '✎ ' + it.es + (corr[it.id] ? '（已纠正）' : '')); b.type = 'button';
+    b.setAttribute('aria-pressed', cur.editId === it.id);
+    b.addEventListener('click', () => { cur.editId = cur.editId === it.id ? null : it.id; renderQuestion(); });
+    row.appendChild(b);
+  }
+  wrap.appendChild(row);
+  if (cur.editId && BYID.has(cur.editId)){
+    const it = BYID.get(cur.editId);
+    const ed = el('div', 'editor');
+    ed.appendChild(el('label', null, '西班牙语'));
+    const i1 = document.createElement('input'); i1.type = 'text'; i1.value = it.es; i1.autocomplete = 'off'; i1.spellcheck = false; ed.appendChild(i1);
+    ed.appendChild(el('label', null, '中文释义（多个意思用“；”分开）'));
+    const i2 = document.createElement('input'); i2.type = 'text'; i2.value = it.zh; i2.autocomplete = 'off'; ed.appendChild(i2);
+    const br = el('div', 'row');
+    const sv = el('button', 'btn', '保存纠正'); sv.type = 'button';
+    sv.addEventListener('click', () => {
+      const es = i1.value.trim(), zh = i2.value.trim();
+      if (!es || !zh){ i1.focus(); return; }
+      if (es === it.orig.es && zh === it.orig.zh) delete corr[it.id]; else corr[it.id] = { es, zh };
+      setCorr(corr); cur.editId = null; touch(); renderStats(); renderQuestion();
+    });
+    br.appendChild(sv);
+    if (corr[it.id]){
+      const rs = el('button', 'btn ghost', '恢复原文'); rs.type = 'button';
+      rs.addEventListener('click', () => { delete corr[it.id]; setCorr(corr); cur.editId = null; touch(); renderQuestion(); });
+      br.appendChild(rs);
+    }
+    const cn = el('button', 'btn ghost', '取消'); cn.type = 'button';
+    cn.addEventListener('click', () => { cur.editId = null; renderQuestion(); });
+    br.appendChild(cn);
+    ed.appendChild(br);
+    wrap.appendChild(ed);
+    setTimeout(() => { i1.focus(); }, 30);
+  }
+  return wrap;
+}
+function renderTyped(c){
+  const it = cur.item, es2zh = cur.dir === 'es2zh';
+  const p = prog[it.id] || { s:0 };
+  if (!cur.answered){
+    c.appendChild(el('p', 'typed-note', '最后一次：请手动输入' + (es2zh ? '中文意思（意思相近即可）' : '西班牙语（可以不写冠词，重音写错也行）')));
+    const row = el('div', 'typed-box');
+    const inp = document.createElement('input'); inp.type = 'text'; inp.id = 'typedInput';
+    inp.autocomplete = 'off'; inp.autocapitalize = 'none'; inp.spellcheck = false;
+    inp.placeholder = es2zh ? '输入中文意思' : 'Escribe en español';
+    inp.setAttribute('lang', es2zh ? 'zh' : 'es');
+    inp.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229){ ev.preventDefault(); if (inp.value.trim()) submitTyped(inp.value.trim()); }
+    });
+    const ok = el('button', 'btn', '提交'); ok.type = 'button';
+    ok.addEventListener('click', () => { if (inp.value.trim()) submitTyped(inp.value.trim()); else inp.focus(); });
+    const sk = el('button', 'btn ghost', '不会'); sk.type = 'button';
+    sk.addEventListener('click', () => submitTyped('', true));
+    row.append(inp, ok, sk); c.appendChild(row);
+    c.appendChild(el('div', 'hint', '按 Enter 提交；点“不会”会算答错并显示答案')).style.marginTop = '12px';
+    setTimeout(() => { const i = document.getElementById('typedInput'); if (i) i.focus(); }, 30);
+    return;
+  }
+  const ok = cur.correct;
+  const fb = el('div', 'fb ' + (ok ? 'ok' : 'bad'));
+  if (ok){
+    const head = cur.justMastered ? `✔ 正确，连续答对 ${settings.target} 次，这个词已移出题库 🎉` : `✔ 正确，已连续答对 ${prog[it.id].s} 次`;
+    fb.appendChild(el('div', null, head));
+    if (cur.overridden) fb.appendChild(el('div', null, '（已按你的判断改为答对）'));
+    else if (cur.note) fb.appendChild(el('div', null, cur.note));
+  } else {
+    fb.appendChild(el('div', null, cur.gaveUp ? '✘ 这次没答出来，连续答对次数清零' : '✘ 答案不一致，连续答对次数清零'));
+  }
+  if (!cur.gaveUp) fb.appendChild(el('div', 'mine', '你的答案：' + cur.input));
+  const pair = el('div', 'pair'); pair.append('参考答案：' + it.es + '　＝　' + it.zh);
+  pair.appendChild(document.createTextNode(' ')); pair.appendChild(speakBtn(it.es));
+  fb.appendChild(pair);
+  c.appendChild(fb);
+  c.appendChild(correctionPanel([it]));
+  const nx = el('div', 'next');
+  if (!ok && !cur.gaveUp){
+    const ov = el('button', 'btn ghost', '我的答案意思相近，算对'); ov.type = 'button'; ov.addEventListener('click', overrideCorrect); nx.appendChild(ov);
+  }
+  nx.appendChild(el('span', 'hint', '按 Enter 或空格进入下一题'));
+  const nb = el('button', 'btn', '下一题'); nb.type = 'button'; nb.addEventListener('click', nextQ); nx.appendChild(nb);
+  c.appendChild(nx);
 }
 
 /* ---------- 答题 ---------- */
@@ -351,6 +550,7 @@ function answer(idx){
   const o = cur.options[idx]; if (!o) return;
   cur.answered = true; cur.chosen = idx;
   const p = rec(cur.item.id);
+  cur.prev = { s:p.s, w:p.w, r:p.r, m:p.m };
   cur.justMastered = false;
   if (o.correct){ p.r++; p.s++; session.right++; if (cur.claim || p.s >= settings.target){ p.m = 1; cur.justMastered = true; } }
   else { p.w++; p.s = 0; session.wrong++; }
@@ -427,6 +627,11 @@ function renderChips(){
     b.addEventListener('click', () => { settings.target = n; settingsChanged(); });
     tgb.appendChild(b);
   }
+  if (settings.target === 3){
+    const tf = el('button', 'chip small', '第 3 次改为手动输入翻译'); tf.type = 'button'; tf.setAttribute('aria-pressed', settings.typeFinal);
+    tf.addEventListener('click', () => { settings.typeFinal = !settings.typeFinal; settingsChanged(); });
+    tgb.appendChild(tf);
+  }
   $('onlyWrong').setAttribute('aria-pressed', settings.onlyWrong);
 }
 function toggle(arr, v){ const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); }
@@ -465,6 +670,7 @@ function renderQuestion(){
   pr.appendChild(el('span', null, es2zh ? it.es : it.zh));
   if (es2zh) pr.appendChild(speakBtn(it.es));
   c.appendChild(pr);
+  if (cur.typed){ renderTyped(c); box.appendChild(c); return; }
   if (!cur.answered){
     const cl = el('button', 'chip small', cur.claim ? '✔ 已标记“已掌握”：答对直接移出题库，答错进错题库（点此取消）' : '我已经掌握了，直接移出（需答对）');
     cl.type = 'button'; cl.setAttribute('aria-pressed', !!cur.claim); cl.style.marginBottom = '12px';
@@ -475,27 +681,35 @@ function renderQuestion(){
   cur.options.forEach((o, i) => {
     const b = el('button', 'opt' + (es2zh ? '' : ' es')); b.type = 'button';
     b.appendChild(el('span', 'k', String(i + 1)));
-    b.appendChild(el('span', null, es2zh ? o.item.zh : o.item.es));
+    const tx = el('span', 'otxt'); tx.appendChild(el('span', null, es2zh ? o.item.zh : o.item.es));
+    if (cur.answered) tx.appendChild(el('span', 'sub', '＝ ' + (es2zh ? o.item.es : o.item.zh)));
+    b.appendChild(tx);
     if (cur.answered){
       b.disabled = true;
       if (o.correct) b.classList.add('ok');
-      else if (i === cur.chosen) b.classList.add('bad');
+      else if (i === cur.chosen) b.classList.add(cur.overridden ? 'ok' : 'bad');
     }
     b.addEventListener('click', () => answer(i));
     opts.appendChild(b);
   });
   c.appendChild(opts);
   if (cur.answered){
-    const ok = cur.options[cur.chosen].correct;
+    const ok = cur.overridden || cur.options[cur.chosen].correct;
     const fb = el('div', 'fb ' + (ok ? 'ok' : 'bad'));
     const np = prog[it.id];
-    if (ok) fb.appendChild(el('div', null, cur.justMastered ? (cur.claim ? '✔ 正确，已按你的标记直接移出题库 🎉' : `✔ 正确，连续答对 ${settings.target} 次，这个词已移出题库 🎉`) : `✔ 正确，已连续答对 ${np.s} 次`));
+    if (ok && cur.overridden) fb.appendChild(el('div', null, cur.justMastered ? '✔ 已按你的判断改为答对，这个词已移出题库 🎉' : `✔ 已按你的判断改为答对，已连续答对 ${np.s} 次`));
+    else if (ok) fb.appendChild(el('div', null, cur.justMastered ? (cur.claim ? '✔ 正确，已按你的标记直接移出题库 🎉' : `✔ 正确，连续答对 ${settings.target} 次，这个词已移出题库 🎉`) : `✔ 正确，已连续答对 ${np.s} 次`));
     else fb.appendChild(el('div', null, (cur.claim ? '✘ 你标记了“已掌握”，但答错了：这个词不会移出，已进入错题库' : '✘ 答错了，连续答对次数清零')));
     const pair = el('div', 'pair'); pair.append(it.es + '　＝　' + it.zh + (it.units.length ? '　　（' + it.units.map(unitLabel).join('、') + '）' : ''));
     pair.appendChild(document.createTextNode(' ')); pair.appendChild(speakBtn(it.es));
     fb.appendChild(pair);
     c.appendChild(fb);
-    const nx = el('div', 'next'); nx.appendChild(el('span', 'hint', '按 Enter 或空格进入下一题'));
+    c.appendChild(correctionPanel([it, ...cur.options.map(o => o.item)]));
+    const nx = el('div', 'next');
+    if (!ok){
+      const ov = el('button', 'btn ghost', '系统判错了：我选的也对'); ov.type = 'button'; ov.addEventListener('click', overrideCorrect); nx.appendChild(ov);
+    }
+    nx.appendChild(el('span', 'hint', '按 Enter 或空格进入下一题'));
     const nb = el('button', 'btn', '下一题'); nb.type = 'button'; nb.addEventListener('click', nextQ); nx.appendChild(nb);
     c.appendChild(nx);
   } else {
@@ -579,6 +793,29 @@ function renderProgress(){
   kp('已掌握', `${mastered} / ${total}`); kp('练过的词', String(seen)); kp('答错过的词', String(wrongWords));
   kp('总正确率', (r + w) ? Math.round(r / (r + w) * 100) + '%' : '—');
   box.appendChild(k);
+  const cids = Object.keys(corr);
+  if (cids.length){
+    box.appendChild(el('p', 'label', `我的纠正（${cids.length} 个词）`)).style.marginTop = '14px';
+    const lines = [];
+    for (const id of cids){
+      const it = BYID.get(id); if (!it) continue;
+      const d = el('div', 'corr-item');
+      const o = el('s', null, it.orig.es + ' ＝ ' + it.orig.zh); d.appendChild(o);
+      d.appendChild(document.createElement('br'));
+      d.appendChild(document.createTextNode(it.es + ' ＝ ' + it.zh));
+      box.appendChild(d);
+      lines.push(`原：${it.orig.es} ＝ ${it.orig.zh}\n改：${it.es} ＝ ${it.zh}`);
+    }
+    const ta = document.createElement('textarea'); ta.className = 'export'; ta.readOnly = true; ta.value = lines.join('\n\n'); ta.style.marginTop = '10px';
+    box.appendChild(ta);
+    const rw = el('div', 'row'); rw.style.marginTop = '8px';
+    const cp = el('button', 'btn ghost', '复制纠正记录'); cp.type = 'button';
+    cp.addEventListener('click', async () => { ta.select(); try { await navigator.clipboard.writeText(ta.value); cp.textContent = '已复制'; } catch(e){ try { document.execCommand('copy'); cp.textContent = '已复制'; } catch(e2){ cp.textContent = '请手动复制上面的文字'; } } });
+    const ra = el('button', 'btn danger', '全部恢复原文'); ra.type = 'button';
+    ra.addEventListener('click', () => { setCorr({}); touch(); renderAll(); });
+    rw.append(cp, ra); box.appendChild(rw);
+    box.appendChild(el('p', 'hint', '把复制的记录发给我，我可以在题库里统一改正。')).style.marginTop = '6px';
+  }
   box.appendChild(el('p', 'label', '各词库的掌握情况')).style.marginTop = '14px';
   const libs = [['A1 课本词汇', i => !COMMON.has(i.pos) && i.units.every(u => u < 100)], ['A2 课本词汇', i => i.units.some(u => u >= 100)], ['常用词库', i => COMMON.has(i.pos)]];
   for (const [name, f] of libs){
@@ -616,6 +853,52 @@ function showTab(name){
 document.querySelectorAll('nav.tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 $('onlyWrong').addEventListener('click', () => { settings.onlyWrong = !settings.onlyWrong; settingsChanged(); });
 $('newRound').addEventListener('click', () => resetRound(ITEMS));
+/* ---------- 备份与恢复 ---------- */
+function exportDoc(){
+  const pr = {};
+  for (const [id, v] of Object.entries(prog)) if (BYID.has(id) && (v.r || v.w || v.s || v.m)) pr[id] = { s:v.s|0, w:v.w|0, r:v.r|0, m:v.m?1:0 };
+  return { app:'es-vocab-quiz', v:1, t:Date.now(), settings, prog:pr, corr };
+}
+function backupMsg(t, bad){ const m = $('backupMsg'); m.textContent = t; m.style.color = bad ? 'var(--bad)' : 'var(--ok)'; }
+function importText(text){
+  let d;
+  try { d = JSON.parse(text.trim()); } catch(e){ backupMsg('这段文字不是有效的进度记录，请确认完整复制了。', true); return; }
+  if (!d || typeof d !== 'object' || !d.prog || typeof d.prog !== 'object'){ backupMsg('没有找到进度数据，请确认导入的是“进度文件”。', true); return; }
+  const incoming = {};
+  for (const [id, v] of Object.entries(d.prog)) if (BYID.has(id) && v && typeof v === 'object') incoming[id] = { s:v.s|0, w:v.w|0, r:v.r|0, m:v.m?1:0 };
+  const n = Object.keys(incoming).length;
+  const merged = mergeProg(prog, incoming);
+  prog = {};
+  for (const [id, v] of Object.entries(merged)) if (BYID.has(id)) prog[id] = { s:v.s|0, w:v.w|0, r:v.r|0, m:v.m?1:0 };
+  if (d.corr && typeof d.corr === 'object') setCorr({ ...d.corr, ...corr });
+  cur = null; touch(); renderAll();
+  backupMsg(`已导入 ${n} 个词的记录，并与现有记录合并。`);
+}
+$('expFile').addEventListener('click', () => {
+  const text = JSON.stringify(exportDoc());
+  try {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type:'application/json' }));
+    a.download = 'vocab-progress-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    backupMsg('已生成下载。如果浏览器没有弹出下载，请改用“复制进度文本”。');
+  } catch(e){ backupMsg('当前环境不能下载文件，请改用“复制进度文本”。', true); }
+});
+$('expCopy').addEventListener('click', async () => {
+  const text = JSON.stringify(exportDoc());
+  const ta = $('backupText'); ta.value = text; ta.focus(); ta.select();
+  try { await navigator.clipboard.writeText(text); backupMsg('已复制。把它保存到备忘录或发给自己，到新地方粘贴后点“导入文本”。'); }
+  catch(e){ try { document.execCommand('copy'); backupMsg('已复制。'); } catch(e2){ backupMsg('请手动复制文本框里的内容。', true); } }
+});
+$('impFile').addEventListener('change', ev => {
+  const f = ev.target.files && ev.target.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => importText(String(r.result || ''));
+  r.onerror = () => backupMsg('读取文件失败。', true);
+  r.readAsText(f); ev.target.value = '';
+});
+$('impText').addEventListener('click', () => { const t = $('backupText').value; if (!t.trim()){ backupMsg('请先把进度文本粘贴到文本框里。', true); return; } importText(t); });
+
 $('wipe').addEventListener('click', () => {
   const box = $('confirmBox'); box.classList.remove('hidden'); box.textContent = '';
   box.appendChild(el('div', null, '这会清除所有答题记录和错题次数，且无法恢复。确定吗？'));
@@ -630,6 +913,7 @@ document.addEventListener('keydown', ev => {
   if ($('view-practice').classList.contains('hidden')) return;
   if (ev.target && /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) return;
   if (!cur) return;
+  if (cur.typed && !cur.answered) return;
   if (!cur.answered && /^[1-4]$/.test(ev.key)){ answer(+ev.key - 1); ev.preventDefault(); }
   else if (!cur.answered && (ev.key === 'm' || ev.key === 'M')){ cur.claim = !cur.claim; renderQuestion(); ev.preventDefault(); }
   else if (cur.answered && (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'ArrowRight')){ nextQ(); ev.preventDefault(); }
